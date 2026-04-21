@@ -19,7 +19,7 @@ export function FAB({ onPress }: FABProps) {
       toValue: 0.92,
       tension: 400,
       friction: 10,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   };
 
@@ -28,7 +28,7 @@ export function FAB({ onPress }: FABProps) {
       toValue: 1,
       tension: 400,
       friction: 10,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   };
 
@@ -63,10 +63,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.accent,
-    shadowColor: colors.accent,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
+    boxShadow: `0 0 12px ${colors.accent}66`,
     elevation: 8,
   },
   label: {

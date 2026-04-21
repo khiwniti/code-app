@@ -101,7 +101,7 @@ export default function HomeScreen() {
     Animated.timing(drawerAnim, {
       toValue: explorerVisible ? 0 : -320,
       duration: 220,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   }, [explorerVisible, drawerAnim]);
 

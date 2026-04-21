@@ -212,10 +212,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface1,
     borderRightWidth: 1,
     borderRightColor: colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 8, height: 0 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
+    boxShadow: '8px 0 16px rgba(0,0,0,0.4)',
     elevation: 16,
   },
   header: {

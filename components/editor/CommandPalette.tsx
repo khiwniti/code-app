@@ -41,12 +41,12 @@ export function CommandPalette({ visible, onClose, onSelectCommand }: CommandPal
           toValue: 1,
           tension: 300,
           friction: 20,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }),
         Animated.timing(opacityAnim, {
           toValue: 1,
           duration: 120,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }),
       ]).start();
     } else {
@@ -55,12 +55,12 @@ export function CommandPalette({ visible, onClose, onSelectCommand }: CommandPal
           toValue: 0.96,
           tension: 300,
           friction: 20,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }),
         Animated.timing(opacityAnim, {
           toValue: 0,
           duration: 100,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }),
       ]).start();
     }
@@ -178,10 +178,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     overflow: 'hidden',
     maxHeight: 480,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.6,
-    shadowRadius: 32,
+    boxShadow: '0 16px 32px rgba(0,0,0,0.6)',
     elevation: 24,
   },
   searchRow: {
