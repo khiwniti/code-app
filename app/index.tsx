@@ -5,6 +5,7 @@ import {
   SafeAreaView,
   ScrollView,
   Animated,
+  Pressable,
   useWindowDimensions,
 } from 'react-native';
 
@@ -193,7 +194,7 @@ export default function HomeScreen() {
         setScmVisible(true);
         break;
       case 'terminal':
-        setTerminalVisible((v) => !v);
+        setTerminalVisible(true);
         break;
       case 'remote':
         setRemoteVisible(true);
@@ -448,15 +449,26 @@ export default function HomeScreen() {
               visible={developerKeyboardEnabled}
               onKeyPress={applyDevKey}
             />
-            <TerminalPanel
-              visible={terminalVisible}
-              output={terminalOutput}
-              onClose={() => setTerminalVisible(false)}
-              onClear={() => setTerminalOutput([])}
-              onRunCommand={runTerminal}
-            />
           </View>
         </View>
+
+        {terminalVisible ? (
+          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+            <Pressable
+              style={styles.terminalBackdrop}
+              onPress={() => setTerminalVisible(false)}
+            />
+            <View style={styles.terminalSheet}>
+              <TerminalPanel
+                visible={terminalVisible}
+                output={terminalOutput}
+                onClose={() => setTerminalVisible(false)}
+                onClear={() => setTerminalOutput([])}
+                onRunCommand={runTerminal}
+              />
+            </View>
+          </View>
+        ) : null}
 
         <EditorStatusBar
           language={activeTab?.language ?? 'ts'}
@@ -598,5 +610,15 @@ const styles = StyleSheet.create({
   emptyState: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  terminalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  terminalSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 22,
   },
 });
