@@ -510,7 +510,7 @@ export default function HomeScreen() {
           syncState={autosaveEnabled ? 'synced' : 'pending'}
         />
 
-        <FAB onPress={() => setPaletteVisible(true)} />
+        <FAB onPress={() => setTerminalVisible((v) => !v)} />
 
         {/* Drawer */}
         <FileExplorerDrawer
