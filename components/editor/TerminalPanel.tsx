@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   TextInput,
 } from 'react-native';
 
-import { colors, fonts } from '@/constants/theme';
+import { fonts } from '@/constants/theme';
 
 interface TerminalPanelProps {
   visible: boolean;
@@ -18,6 +18,9 @@ interface TerminalPanelProps {
   onRunCommand: (command: string) => void;
 }
 
+const PROMPT_USER = 'u0_a256@localhost';
+const PROMPT_PATH = '~/my-project';
+
 export function TerminalPanel({
   visible,
   output,
@@ -26,6 +29,14 @@ export function TerminalPanel({
   onRunCommand,
 }: TerminalPanelProps) {
   const [command, setCommand] = useState('');
+  const scrollRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (visible) {
+      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    }
+  }, [output, visible]);
 
   if (!visible) return null;
 
@@ -38,162 +49,186 @@ export function TerminalPanel({
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.tabRow}>
-          <View style={styles.activeTab}>
-            <Text style={styles.tabText}>bash</Text>
-          </View>
-          <Text style={styles.title}>TERMINAL</Text>
+      <View style={styles.titleBar}>
+        <View style={styles.dots}>
+          <View style={[styles.dot, { backgroundColor: '#ff5f56' }]} />
+          <View style={[styles.dot, { backgroundColor: '#ffbd2e' }]} />
+          <View style={[styles.dot, { backgroundColor: '#27c93f' }]} />
         </View>
+        <Text style={styles.titleText}>Termux — bash</Text>
         <View style={styles.actions}>
-          <Pressable onPress={onClear} style={styles.actionBtn}>
-            <Text style={styles.actionText}>Clear</Text>
+          <Pressable onPress={onClear} hitSlop={8}>
+            <Text style={styles.actionText}>clear</Text>
           </Pressable>
-          <Pressable onPress={onClose} style={styles.actionBtn}>
+          <Pressable onPress={onClose} hitSlop={8}>
             <Text style={styles.actionText}>✕</Text>
           </Pressable>
         </View>
       </View>
 
-      <ScrollView style={styles.output} contentContainerStyle={{ paddingBottom: 8 }}>
-        {output.map((line, index) => {
-          const isCmd = line.startsWith('$ ') || line.startsWith('> ');
-          return (
-            <Text
-              key={`${index}`}
-              style={[styles.outputLine, isCmd && styles.cmdLine]}
-            >
-              {line}
-            </Text>
-          );
-        })}
-      </ScrollView>
+      <Pressable style={styles.screen} onPress={() => inputRef.current?.focus()}>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {output.map((line, index) => {
+            if (line.startsWith('$ ')) {
+              const cmd = line.slice(2);
+              return (
+                <View key={index} style={styles.promptLine}>
+                  <Text style={styles.promptUser}>{PROMPT_USER}</Text>
+                  <Text style={styles.promptColon}>:</Text>
+                  <Text style={styles.promptPath}>{PROMPT_PATH}</Text>
+                  <Text style={styles.promptDollar}> $ </Text>
+                  <Text style={styles.promptCmd}>{cmd}</Text>
+                </View>
+              );
+            }
+            return (
+              <Text key={index} style={styles.outputLine}>
+                {line || ' '}
+              </Text>
+            );
+          })}
 
-      <View style={styles.inputRow}>
-        <Text style={styles.prompt}>$</Text>
-        <TextInput
-          value={command}
-          onChangeText={setCommand}
-          placeholder="Type a command..."
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-          autoCorrect={false}
-          autoCapitalize="none"
-          onSubmitEditing={runCommand}
-          returnKeyType="done"
-        />
-        <Pressable onPress={runCommand} style={styles.runBtn}>
-          <Text style={styles.runText}>Run</Text>
-        </Pressable>
-      </View>
+          <View style={styles.promptLine}>
+            <Text style={styles.promptUser}>{PROMPT_USER}</Text>
+            <Text style={styles.promptColon}>:</Text>
+            <Text style={styles.promptPath}>{PROMPT_PATH}</Text>
+            <Text style={styles.promptDollar}> $ </Text>
+            <TextInput
+              ref={inputRef}
+              value={command}
+              onChangeText={setCommand}
+              style={styles.inlineInput}
+              onSubmitEditing={runCommand}
+              returnKeyType="send"
+              blurOnSubmit={false}
+              autoCorrect={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              selectionColor="#33ff33"
+              placeholder=""
+            />
+          </View>
+        </ScrollView>
+      </Pressable>
     </View>
   );
 }
 
+const GREEN = '#33ff66';
+const USER_COLOR = '#7fff7f';
+const PATH_COLOR = '#4fc3ff';
+const OUT_COLOR = '#d0d0d0';
+
 const styles = StyleSheet.create({
   container: {
-    height: 320,
+    height: 340,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: '#111111',
     backgroundColor: '#000000',
   },
-  header: {
-    height: 32,
+  titleBar: {
+    height: 30,
     paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: '#1a1a1a',
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface2,
+    borderBottomColor: '#0a0a0a',
   },
-  title: {
-    color: colors.accent,
+  dots: {
+    flexDirection: 'row',
+    gap: 6,
+    width: 70,
+  },
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  titleText: {
+    color: '#bdbdbd',
     fontFamily: fonts.code,
     fontSize: 11,
-    letterSpacing: 1.2,
+    letterSpacing: 0.5,
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 4,
+    gap: 12,
+    width: 70,
+    justifyContent: 'flex-end',
   },
   actionText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.ui,
+    color: '#9e9e9e',
+    fontFamily: fonts.code,
     fontSize: 11,
   },
-  output: {
+  screen: {
     flex: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
     backgroundColor: '#000000',
   },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    paddingBottom: 12,
+  },
   outputLine: {
-    color: '#d4d4d4',
+    color: OUT_COLOR,
     fontFamily: fonts.code,
     fontSize: 12,
     lineHeight: 18,
   },
-  cmdLine: {
-    color: '#4ec9b0',
-  },
-  tabRow: {
+  promptLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    flexWrap: 'wrap',
+    minHeight: 20,
   },
-  activeTab: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderBottomWidth: 2,
-    borderBottomColor: colors.accent,
-  },
-  tabText: {
-    color: colors.textPrimary,
-    fontFamily: fonts.code,
-    fontSize: 11,
-  },
-  inputRow: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#000000',
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  prompt: {
-    color: '#4ec9b0',
-    fontFamily: fonts.code,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  input: {
-    flex: 1,
-    color: '#d4d4d4',
+  promptUser: {
+    color: USER_COLOR,
     fontFamily: fonts.code,
     fontSize: 12,
-    paddingVertical: 0,
+    fontWeight: '700',
+  },
+  promptColon: {
+    color: '#ffffff',
+    fontFamily: fonts.code,
+    fontSize: 12,
+  },
+  promptPath: {
+    color: PATH_COLOR,
+    fontFamily: fonts.code,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  promptDollar: {
+    color: GREEN,
+    fontFamily: fonts.code,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  promptCmd: {
+    color: '#ffffff',
+    fontFamily: fonts.code,
+    fontSize: 12,
+  },
+  inlineInput: {
+    flex: 1,
+    color: '#ffffff',
+    fontFamily: fonts.code,
+    fontSize: 12,
+    padding: 0,
+    margin: 0,
+    minWidth: 80,
     outlineWidth: 0,
   } as any,
-  runBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.accent,
-  },
-  runText: {
-    color: colors.accent,
-    fontFamily: fonts.ui,
-    fontSize: 11,
-  },
 });
