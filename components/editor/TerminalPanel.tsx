@@ -77,13 +77,13 @@ export function TerminalPanel({
             if (line.startsWith('$ ')) {
               const cmd = line.slice(2);
               return (
-                <View key={index} style={styles.promptLine}>
+                <Text key={index} style={styles.outputLine}>
                   <Text style={styles.promptUser}>{PROMPT_USER}</Text>
                   <Text style={styles.promptColon}>:</Text>
                   <Text style={styles.promptPath}>{PROMPT_PATH}</Text>
-                  <Text style={styles.promptDollar}> $ </Text>
+                  <Text style={styles.promptDollar}>{' $ '}</Text>
                   <Text style={styles.promptCmd}>{cmd}</Text>
-                </View>
+                </Text>
               );
             }
             return (
@@ -94,10 +94,12 @@ export function TerminalPanel({
           })}
 
           <View style={styles.promptLine}>
-            <Text style={styles.promptUser}>{PROMPT_USER}</Text>
-            <Text style={styles.promptColon}>:</Text>
-            <Text style={styles.promptPath}>{PROMPT_PATH}</Text>
-            <Text style={styles.promptDollar}> $ </Text>
+            <Text style={styles.outputLine}>
+              <Text style={styles.promptUser}>{PROMPT_USER}</Text>
+              <Text style={styles.promptColon}>:</Text>
+              <Text style={styles.promptPath}>{PROMPT_PATH}</Text>
+              <Text style={styles.promptDollar}>{' $ '}</Text>
+            </Text>
             <TextInput
               ref={inputRef}
               value={command}
