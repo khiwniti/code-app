@@ -16,10 +16,12 @@ interface TerminalPanelProps {
   onClose: () => void;
   onClear: () => void;
   onRunCommand: (command: string) => void;
+  promptUser?: string;
+  promptPath?: string;
 }
 
-const PROMPT_USER = 'u0_a256@localhost';
-const PROMPT_PATH = '~/my-project';
+const DEFAULT_USER = 'runner@replit';
+const DEFAULT_PATH = '~';
 
 export function TerminalPanel({
   visible,
@@ -27,7 +29,11 @@ export function TerminalPanel({
   onClose,
   onClear,
   onRunCommand,
+  promptUser,
+  promptPath,
 }: TerminalPanelProps) {
+  const PROMPT_USER = promptUser ?? DEFAULT_USER;
+  const PROMPT_PATH = promptPath ?? DEFAULT_PATH;
   const [command, setCommand] = useState('');
   const scrollRef = useRef<ScrollView>(null);
   const inputRef = useRef<TextInput>(null);

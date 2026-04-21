@@ -86,10 +86,12 @@ export default function HomeScreen() {
 
   // Terminal
   const [terminalOutput, setTerminalOutput] = useState<string[]>([
-    'VS Code Mobile Terminal — bash 5.2',
-    'Type a command and press Run (or return).',
+    'VS Code Mobile Terminal — bash (real shell)',
+    'Connected to /api/shell. Try: ls, pwd, echo hi, node -v, git status',
     '',
   ]);
+  const [shellSessionId, setShellSessionId] = useState<string | null>(null);
+  const [shellCwd, setShellCwd] = useState<string>('~');
 
   // Drawer animation for explorer
   const drawerAnim = useRef(new Animated.Value(-320)).current;
@@ -349,47 +351,48 @@ export default function HomeScreen() {
     setAiInitialPrompt(null);
   };
 
-  // Terminal
-  const runTerminal = (cmd: string) => {
-    const head = cmd.split(' ')[0];
-    let reply: string[] = [];
-    switch (head) {
-      case 'clear':
-        setTerminalOutput([]);
-        return;
-      case 'pwd':
-        reply = ['/workspace/my-project'];
-        break;
-      case 'ls':
-        reply = ['package.json  src/  README.md  tsconfig.json'];
-        break;
-      case 'echo':
-        reply = [cmd.slice(5)];
-        break;
-      case 'whoami':
-        reply = ['runner'];
-        break;
-      case 'node':
-        reply = ['v20.11.0'];
-        break;
-      case 'git':
-        if (cmd.includes('status')) {
-          reply = [
-            'On branch main',
-            `Changes not staged for commit:`,
-            ...changes.map((c) => `  ${c.type}: ${c.path}`),
-          ];
-        } else {
-          reply = [`git: executed "${cmd}"`];
-        }
-        break;
-      case 'npm':
-        reply = [`> ${cmd}`, 'added 0 packages, audited 0 packages in 0.1s'];
-        break;
-      default:
-        reply = [`bash: ${head}: command not found (stub)`];
+  // Terminal — real shell over /api/shell
+  const runTerminal = async (cmd: string) => {
+    if (cmd.trim() === 'clear') {
+      setTerminalOutput([]);
+      return;
     }
-    setTerminalOutput((prev) => [...prev, `$ ${cmd}`, ...reply, '']);
+    setTerminalOutput((prev) => [...prev, `$ ${cmd}`]);
+    try {
+      const res = await fetch('/api/shell', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: shellSessionId, cmd }),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        setTerminalOutput((prev) => [...prev, `[error ${res.status}] ${text}`, '']);
+        return;
+      }
+      const data = (await res.json()) as {
+        sessionId: string;
+        output: string;
+        cwd: string;
+      };
+      if (data.sessionId) setShellSessionId(data.sessionId);
+      if (data.cwd) {
+        const home = '/home/runner';
+        const display = data.cwd.startsWith(home)
+          ? '~' + data.cwd.slice(home.length)
+          : data.cwd;
+        setShellCwd(display || '/');
+      }
+      const lines = (data.output ?? '').split('\n');
+      // drop a single trailing blank line if present
+      if (lines.length && lines[lines.length - 1] === '') lines.pop();
+      setTerminalOutput((prev) => [...prev, ...lines, '']);
+    } catch (e: any) {
+      setTerminalOutput((prev) => [
+        ...prev,
+        `[network error] ${e?.message ?? String(e)}`,
+        '',
+      ]);
+    }
   };
 
   // Source control
@@ -494,6 +497,7 @@ export default function HomeScreen() {
               onClose={() => setTerminalVisible(false)}
               onClear={() => setTerminalOutput([])}
               onRunCommand={runTerminal}
+              promptPath={shellCwd}
             />
           </View>
         </View>
