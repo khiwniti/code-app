@@ -36,5 +36,4 @@ externalPort = 80
 [deployment]
 deploymentTarget = "autoscale"
 build = ["npx", "expo", "export", "-p", "web"]
-publicDir = "dist"
 run = ["npx", "expo", "serve", "--port", "5000"]
