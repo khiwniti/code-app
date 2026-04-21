@@ -86,8 +86,9 @@ export default function HomeScreen() {
 
   // Terminal
   const [terminalOutput, setTerminalOutput] = useState<string[]>([
-    'VS Code Mobile Terminal',
-    'Type a command and press Run.',
+    'VS Code Mobile Terminal — bash 5.2',
+    'Type a command and press Run (or return).',
+    '',
   ]);
 
   // Drawer animation for explorer
@@ -350,7 +351,45 @@ export default function HomeScreen() {
 
   // Terminal
   const runTerminal = (cmd: string) => {
-    setTerminalOutput((prev) => [...prev, `$ ${cmd}`, `(stub) ${cmd}: ok`]);
+    const head = cmd.split(' ')[0];
+    let reply: string[] = [];
+    switch (head) {
+      case 'clear':
+        setTerminalOutput([]);
+        return;
+      case 'pwd':
+        reply = ['/workspace/my-project'];
+        break;
+      case 'ls':
+        reply = ['package.json  src/  README.md  tsconfig.json'];
+        break;
+      case 'echo':
+        reply = [cmd.slice(5)];
+        break;
+      case 'whoami':
+        reply = ['runner'];
+        break;
+      case 'node':
+        reply = ['v20.11.0'];
+        break;
+      case 'git':
+        if (cmd.includes('status')) {
+          reply = [
+            'On branch main',
+            `Changes not staged for commit:`,
+            ...changes.map((c) => `  ${c.type}: ${c.path}`),
+          ];
+        } else {
+          reply = [`git: executed "${cmd}"`];
+        }
+        break;
+      case 'npm':
+        reply = [`> ${cmd}`, 'added 0 packages, audited 0 packages in 0.1s'];
+        break;
+      default:
+        reply = [`bash: ${head}: command not found (stub)`];
+    }
+    setTerminalOutput((prev) => [...prev, `$ ${cmd}`, ...reply, '']);
   };
 
   // Source control
@@ -449,26 +488,15 @@ export default function HomeScreen() {
               visible={developerKeyboardEnabled}
               onKeyPress={applyDevKey}
             />
+            <TerminalPanel
+              visible={terminalVisible}
+              output={terminalOutput}
+              onClose={() => setTerminalVisible(false)}
+              onClear={() => setTerminalOutput([])}
+              onRunCommand={runTerminal}
+            />
           </View>
         </View>
-
-        {terminalVisible ? (
-          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-            <Pressable
-              style={styles.terminalBackdrop}
-              onPress={() => setTerminalVisible(false)}
-            />
-            <View style={styles.terminalSheet}>
-              <TerminalPanel
-                visible={terminalVisible}
-                output={terminalOutput}
-                onClose={() => setTerminalVisible(false)}
-                onClear={() => setTerminalOutput([])}
-                onRunCommand={runTerminal}
-              />
-            </View>
-          </View>
-        ) : null}
 
         <EditorStatusBar
           language={activeTab?.language ?? 'ts'}
