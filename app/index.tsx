@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 
 import { colors } from '@/constants/theme';
-import { SAMPLE_FILES, SAMPLE_TABS } from '@/constants/editorData';
 import { FileNode, FileTab } from '@/types/editor';
 import {
   AiChatMessage,
@@ -38,35 +37,94 @@ import { QuickNavigationPanel } from '@/components/editor/QuickNavigationPanel';
 import { DeveloperKeyboardToolbar } from '@/components/editor/DeveloperKeyboardToolbar';
 import { FAB } from '@/components/editor/FAB';
 
-const SAMPLE_CHANGES: GitChange[] = [
-  { id: 'c1', path: 'my-project/package.json', type: 'modified' },
-  { id: 'c2', path: 'my-project/src/utils.ts', type: 'modified' },
-  { id: 'c3', path: 'my-project/src/components/Button.tsx', type: 'added' },
-];
+type FsItem = {
+  id: string;
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  language?: string;
+};
+
+async function fsList(p: string): Promise<FsItem[]> {
+  const res = await fetch(`/api/fs?path=${encodeURIComponent(p)}`);
+  const data = await res.json();
+  return (data.items ?? []) as FsItem[];
+}
+
+async function fsRead(p: string): Promise<{ content: string; language?: string; name: string }> {
+  const res = await fetch(`/api/fs?mode=read&path=${encodeURIComponent(p)}`);
+  if (!res.ok) throw new Error(`read failed for ${p}`);
+  return res.json();
+}
+
+async function fsWrite(p: string, content: string): Promise<void> {
+  const res = await fetch('/api/fs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: p, content }),
+  });
+  if (!res.ok) throw new Error(`write failed for ${p}`);
+}
+
+function itemToNode(it: FsItem): FileNode {
+  return {
+    id: it.path,
+    name: it.name,
+    path: it.path,
+    type: it.type,
+    language: it.language,
+    children: it.type === 'folder' ? [] : undefined,
+    expanded: false,
+  };
+}
+
+function updateNodeChildren(
+  nodes: FileNode[],
+  targetPath: string,
+  children: FileNode[],
+  expand: boolean,
+): FileNode[] {
+  return nodes.map((n) => {
+    if (n.path === targetPath) {
+      return { ...n, children, expanded: expand };
+    }
+    if (n.children) {
+      return { ...n, children: updateNodeChildren(n.children, targetPath, children, expand) };
+    }
+    return n;
+  });
+}
+
+function toggleNodeExpanded(nodes: FileNode[], targetPath: string): FileNode[] {
+  return nodes.map((n) => {
+    if (n.path === targetPath) return { ...n, expanded: !n.expanded };
+    if (n.children) return { ...n, children: toggleNodeExpanded(n.children, targetPath) };
+    return n;
+  });
+}
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const isWide = width >= 820;
 
-  // Workspace state
-  const [files, setFiles] = useState<FileNode[]>(SAMPLE_FILES);
-  const [tabs, setTabs] = useState<FileTab[]>(SAMPLE_TABS);
-  const [activeTabId, setActiveTabId] = useState<string | null>(
-    SAMPLE_TABS[0]?.id ?? null
-  );
+  // Workspace state — loaded from real fs
+  const [files, setFiles] = useState<FileNode[]>([]);
+  const [tabs, setTabs] = useState<FileTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<ActivityId>('explorer');
   const [currentLine, setCurrentLine] = useState(1);
-  const [changes, setChanges] = useState<GitChange[]>(SAMPLE_CHANGES);
+  const [changes, setChanges] = useState<GitChange[]>([]);
+  const [gitBranch, setGitBranch] = useState('main');
   const [remoteHost, setRemoteHost] = useState<string | null>(null);
 
   // UI state
-  const [fontSize, setFontSize] = useState(isWide ? 13 : 12);
+  const [fontSize] = useState(isWide ? 13 : 12);
   const [showMinimap, setShowMinimap] = useState(false);
   const [useLigatures, setUseLigatures] = useState(true);
-  const [autosaveEnabled, setAutosaveEnabled] = useState(true);
+  const [autosaveEnabled, setAutosaveEnabled] = useState(false);
   const [developerKeyboardEnabled, setDeveloperKeyboardEnabled] = useState(false);
 
-  // Overlay visibility
+  // Overlays
   const [explorerVisible, setExplorerVisible] = useState(false);
   const [paletteVisible, setPaletteVisible] = useState(false);
   const [findReplaceVisible, setFindReplaceVisible] = useState(false);
@@ -79,21 +137,20 @@ export default function HomeScreen() {
   const [launcherVisible, setLauncherVisible] = useState(false);
   const [quickNavVisible, setQuickNavVisible] = useState(false);
 
-  // Ai state
+  // Ai
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
   const [aiContext, setAiContext] = useState<AiContextControls>(DEFAULT_AI_CONTEXT);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | null>(null);
 
   // Terminal
   const [terminalOutput, setTerminalOutput] = useState<string[]>([
-    'VS Code Mobile Terminal — bash (real shell)',
-    'Connected to /api/shell. Try: ls, pwd, echo hi, node -v, git status',
+    'VS Code Mobile Terminal — bash (real shell on the host)',
+    'Try: ls, pwd, node -v, git status, cat package.json',
     '',
   ]);
   const [shellSessionId, setShellSessionId] = useState<string | null>(null);
-  const [shellCwd, setShellCwd] = useState<string>('~');
+  const [shellCwd, setShellCwd] = useState<string>('~/workspace');
 
-  // Drawer animation for explorer
   const drawerAnim = useRef(new Animated.Value(-320)).current;
   const scrollRef = useRef<ScrollView>(null);
 
@@ -105,45 +162,88 @@ export default function HomeScreen() {
     }).start();
   }, [explorerVisible, drawerAnim]);
 
+  // Load real file tree on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const items = await fsList('.');
+        setFiles(items.map(itemToNode));
+      } catch (e) {
+        console.warn('fs list failed', e);
+      }
+      try {
+        const r = await fetch('/api/git');
+        const d = await r.json();
+        setGitBranch(d.branch ?? 'main');
+        setChanges(d.changes ?? []);
+      } catch {}
+    })();
+  }, []);
+
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? null,
     [tabs, activeTabId]
   );
-
   const hasUnsaved = useMemo(() => tabs.some((t) => t.unsaved), [tabs]);
 
-  // File operations
-  const toggleFolder = (id: string) => {
-    const toggle = (nodes: FileNode[]): FileNode[] =>
-      nodes.map((n) =>
-        n.id === id
-          ? { ...n, expanded: !n.expanded }
-          : n.children
-          ? { ...n, children: toggle(n.children) }
-          : n
-      );
-    setFiles((prev) => toggle(prev));
+  // Folder expand / lazy load
+  const toggleFolder = async (id: string) => {
+    let needsLoad = false;
+    setFiles((prev) => {
+      const find = (nodes: FileNode[]): FileNode | null => {
+        for (const n of nodes) {
+          if (n.id === id) return n;
+          if (n.children) {
+            const r = find(n.children);
+            if (r) return r;
+          }
+        }
+        return null;
+      };
+      const target = find(prev);
+      if (target && target.type === 'folder' && !target.expanded && (!target.children || target.children.length === 0)) {
+        needsLoad = true;
+      }
+      return toggleNodeExpanded(prev, id);
+    });
+    if (needsLoad) {
+      try {
+        const items = await fsList(id);
+        setFiles((prev) => updateNodeChildren(prev, id, items.map(itemToNode), true));
+      } catch (e) {
+        console.warn('expand failed', e);
+      }
+    }
   };
 
-  const openFile = (node: FileNode) => {
+  // Open a real file (lazy load content)
+  const openFile = async (node: FileNode) => {
     if (node.type !== 'file') return;
     const existing = tabs.find((t) => t.path === node.path);
     if (existing) {
       setActiveTabId(existing.id);
-    } else {
+      setCurrentLine(1);
+      setExplorerVisible(false);
+      return;
+    }
+    try {
+      const data = await fsRead(node.path);
       const newTab: FileTab = {
-        id: node.id,
+        id: node.path,
         name: node.name,
         path: node.path,
-        language: node.language ?? 'ts',
-        content: `// ${node.name}\n// (new file)\n`,
+        language: data.language ?? node.language ?? 'txt',
+        content: data.content,
+        baseContent: data.content,
         unsaved: false,
       };
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
+      setCurrentLine(1);
+      setExplorerVisible(false);
+    } catch (e: any) {
+      setTerminalOutput((p) => [...p, `[fs] open ${node.path} failed: ${e?.message ?? e}`]);
     }
-    setCurrentLine(1);
-    setExplorerVisible(false);
   };
 
   const closeTab = (id: string) => {
@@ -158,23 +258,54 @@ export default function HomeScreen() {
     });
   };
 
-  const markActiveSaved = () => {
-    if (!activeTabId) return;
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === activeTabId
-          ? { ...t, unsaved: false, baseContent: t.content }
-          : t
-      )
-    );
+  // Save active tab to disk
+  const saveActive = async () => {
+    if (!activeTab) return;
+    try {
+      await fsWrite(activeTab.path, activeTab.content);
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTab.id ? { ...t, unsaved: false, baseContent: t.content } : t))
+      );
+      // refresh git
+      try {
+        const r = await fetch('/api/git');
+        const d = await r.json();
+        setChanges(d.changes ?? []);
+      } catch {}
+    } catch (e: any) {
+      setTerminalOutput((p) => [...p, `[fs] save failed: ${e?.message ?? e}`]);
+    }
+  };
+  const saveAll = async () => {
+    for (const t of tabs.filter((x) => x.unsaved)) {
+      try { await fsWrite(t.path, t.content); } catch {}
+    }
+    setTabs((prev) => prev.map((t) => ({ ...t, unsaved: false, baseContent: t.content })));
   };
 
+  // Project search via real grep — open tab and jump
   const openFileById = useCallback(
-    (fileId: string, line: number) => {
-      const tab = tabs.find((t) => t.id === fileId);
-      if (tab) {
-        setActiveTabId(tab.id);
+    async (filePath: string, line: number) => {
+      const existing = tabs.find((t) => t.path === filePath);
+      if (existing) {
+        setActiveTabId(existing.id);
         setCurrentLine(line);
+      } else {
+        try {
+          const data = await fsRead(filePath);
+          const newTab: FileTab = {
+            id: filePath,
+            name: filePath.split('/').pop() ?? filePath,
+            path: filePath,
+            language: data.language ?? 'txt',
+            content: data.content,
+            baseContent: data.content,
+            unsaved: false,
+          };
+          setTabs((prev) => [...prev, newTab]);
+          setActiveTabId(newTab.id);
+          setCurrentLine(line);
+        } catch {}
       }
       setProjectSearchVisible(false);
       setQuickNavVisible(false);
@@ -182,80 +313,50 @@ export default function HomeScreen() {
     [tabs]
   );
 
-  // Activity bar selection
   const handleActivitySelect = (id: ActivityId) => {
     setActivePanel(id);
     if (isWide) return;
     switch (id) {
-      case 'explorer':
-        setExplorerVisible(true);
-        break;
-      case 'search':
-        setProjectSearchVisible(true);
-        break;
+      case 'explorer': setExplorerVisible(true); break;
+      case 'search': setProjectSearchVisible(true); break;
       case 'scm':
+        refreshGit();
         setScmVisible(true);
         break;
-      case 'terminal':
-        setTerminalVisible(true);
-        break;
-      case 'remote':
-        setRemoteVisible(true);
-        break;
-      case 'ai':
-        setAiVisible(true);
-        break;
-      case 'extensions':
-        setLauncherVisible(true);
-        break;
+      case 'terminal': setTerminalVisible(true); break;
+      case 'remote': setRemoteVisible(true); break;
+      case 'ai': setAiVisible(true); break;
+      case 'extensions': setLauncherVisible(true); break;
     }
   };
 
-  // Command palette dispatch
+  const refreshGit = async () => {
+    try {
+      const r = await fetch('/api/git');
+      const d = await r.json();
+      setGitBranch(d.branch ?? 'main');
+      setChanges(d.changes ?? []);
+    } catch {}
+  };
+
   const runCommand = (commandId: string) => {
     if (commandId.startsWith('aiNL:')) {
-      const prompt = commandId.slice('aiNL:'.length);
-      setAiInitialPrompt(prompt);
+      setAiInitialPrompt(commandId.slice('aiNL:'.length));
       setAiVisible(true);
       return;
     }
     switch (commandId) {
-      case 'save':
-      case 'saveAll':
-        if (commandId === 'saveAll') {
-          setTabs((prev) =>
-            prev.map((t) => ({ ...t, unsaved: false, baseContent: t.content }))
-          );
-        } else {
-          markActiveSaved();
-        }
-        break;
-      case 'closeTab':
-        if (activeTabId) closeTab(activeTabId);
-        break;
-      case 'toggleExplorer':
-        setExplorerVisible((v) => !v);
-        break;
-      case 'findReplace':
-        setFindReplaceVisible(true);
-        break;
-      case 'projectSearch':
-        setProjectSearchVisible(true);
-        break;
+      case 'save': saveActive(); break;
+      case 'saveAll': saveAll(); break;
+      case 'closeTab': if (activeTabId) closeTab(activeTabId); break;
+      case 'toggleExplorer': setExplorerVisible((v) => !v); break;
+      case 'findReplace': setFindReplaceVisible(true); break;
+      case 'projectSearch': setProjectSearchVisible(true); break;
       case 'goToLine':
-      case 'goToSymbol':
-        setQuickNavVisible(true);
-        break;
-      case 'terminal':
-        setTerminalVisible(true);
-        break;
-      case 'remoteConnect':
-        setRemoteVisible(true);
-        break;
+      case 'goToSymbol': setQuickNavVisible(true); break;
+      case 'terminal': setTerminalVisible(true); break;
+      case 'remoteConnect': setRemoteVisible(true); break;
       case 'aiChat':
-        setAiInitialPrompt(null);
-        setAiVisible(true);
-        break;
       case 'aiInlineActions':
       case 'aiCommitMessage':
       case 'aiDiffSummary':
@@ -266,6 +367,7 @@ export default function HomeScreen() {
       case 'git-commit':
       case 'git-push':
       case 'git-pull':
+        refreshGit();
         setScmVisible(true);
         break;
       case 'settings':
@@ -279,36 +381,19 @@ export default function HomeScreen() {
       case 'formatDoc':
       case 'toggleComment':
       case 'splitEditor':
-        // Best-effort visual acknowledgement via terminal log
         setTerminalOutput((prev) => [...prev, `> ${commandId}: done`]);
         break;
     }
   };
 
-  // Launcher target dispatch
-  const runLauncher = (
-    target:
-      | 'commandPalette'
-      | 'explorer'
-      | 'terminal'
-      | 'searchReplace'
-      | 'projectSearch'
-      | 'sourceControl'
-      | 'settings'
-      | 'quickNav'
-      | 'remote'
-      | 'configCenter'
-      | 'aiChat'
-      | 'aiActions'
-      | 'helpConnect'
-  ) => {
+  const runLauncher = (target: any) => {
     switch (target) {
       case 'commandPalette': setPaletteVisible(true); break;
       case 'explorer': setExplorerVisible(true); break;
       case 'terminal': setTerminalVisible(true); break;
       case 'searchReplace': setFindReplaceVisible(true); break;
       case 'projectSearch': setProjectSearchVisible(true); break;
-      case 'sourceControl': setScmVisible(true); break;
+      case 'sourceControl': refreshGit(); setScmVisible(true); break;
       case 'settings':
       case 'configCenter': setSettingsVisible(true); break;
       case 'quickNav': setQuickNavVisible(true); break;
@@ -319,17 +404,14 @@ export default function HomeScreen() {
         setAiVisible(true);
         break;
       case 'helpConnect':
-        setTerminalOutput((prev) => [
-          ...prev,
-          '> Local device connect: open Expo Go and scan the QR in terminal.',
-        ]);
+        setTerminalOutput((p) => [...p, '> Local device connect: open Expo Go and scan the QR.']);
         setTerminalVisible(true);
         break;
     }
   };
 
-  // AI send handler
-  const sendAi = (text: string, ctx: AiContextControls) => {
+  // AI — real NVIDIA call
+  const sendAi = async (text: string, ctx: AiContextControls) => {
     const now = Date.now();
     setAiContext(ctx);
     const userMsg: AiChatMessage = {
@@ -338,20 +420,59 @@ export default function HomeScreen() {
       text,
       createdAt: now,
     };
-    const assistant: AiChatMessage = {
-      id: `a-${now + 1}`,
-      role: 'assistant',
-      text:
-        ctx.privacyMode
-          ? '(privacy mode) I received your prompt locally. Connect an AI provider to get a reply.'
-          : `Here's a quick take on "${text.slice(0, 80)}". Enable more context scopes for deeper answers.`,
-      createdAt: now + 1,
-    };
-    setAiMessages((prev) => [...prev, userMsg, assistant]);
+    setAiMessages((prev) => [...prev, userMsg]);
     setAiInitialPrompt(null);
+
+    // Build context
+    let contextText = '';
+    if (!ctx.privacyMode) {
+      const parts: string[] = [];
+      if (ctx.scopes.currentFile && activeTab) {
+        parts.push(`# Current file: ${activeTab.path}\n\`\`\`${activeTab.language}\n${activeTab.content.slice(0, 4000)}\n\`\`\``);
+      }
+      if (ctx.scopes.openTabs) {
+        parts.push(`# Open tabs:\n${tabs.map((t) => `- ${t.path}`).join('\n')}`);
+      }
+      if (ctx.scopes.terminal) {
+        parts.push(`# Recent terminal output:\n${terminalOutput.slice(-30).join('\n')}`);
+      }
+      if (ctx.scopes.gitDiff) {
+        parts.push(`# Git changes:\n${changes.map((c) => `${c.type}: ${c.path}`).join('\n')}`);
+      }
+      contextText = parts.join('\n\n');
+    }
+
+    const history = aiMessages.map((m) => ({
+      role: (m.role === 'user' || m.role === 'assistant') ? m.role : 'user' as const,
+      content: m.text,
+    }));
+
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: text,
+          history,
+          contextText,
+          privacyMode: ctx.privacyMode,
+        }),
+      });
+      const data = await res.json();
+      const reply = data.reply ?? data.error ?? '(no response)';
+      setAiMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: 'assistant', text: reply, createdAt: Date.now() },
+      ]);
+    } catch (e: any) {
+      setAiMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: 'assistant', text: `[error] ${e?.message ?? e}`, createdAt: Date.now() },
+      ]);
+    }
   };
 
-  // Terminal — real shell over /api/shell
+  // Terminal — real shell
   const runTerminal = async (cmd: string) => {
     if (cmd.trim() === 'clear') {
       setTerminalOutput([]);
@@ -369,52 +490,56 @@ export default function HomeScreen() {
         setTerminalOutput((prev) => [...prev, `[error ${res.status}] ${text}`, '']);
         return;
       }
-      const data = (await res.json()) as {
-        sessionId: string;
-        output: string;
-        cwd: string;
-      };
+      const data = await res.json();
       if (data.sessionId) setShellSessionId(data.sessionId);
       if (data.cwd) {
         const home = '/home/runner';
-        const display = data.cwd.startsWith(home)
-          ? '~' + data.cwd.slice(home.length)
-          : data.cwd;
-        setShellCwd(display || '/');
+        setShellCwd(data.cwd.startsWith(home) ? '~' + data.cwd.slice(home.length) : data.cwd);
       }
       const lines = (data.output ?? '').split('\n');
-      // drop a single trailing blank line if present
       if (lines.length && lines[lines.length - 1] === '') lines.pop();
       setTerminalOutput((prev) => [...prev, ...lines, '']);
     } catch (e: any) {
-      setTerminalOutput((prev) => [
-        ...prev,
-        `[network error] ${e?.message ?? String(e)}`,
-        '',
-      ]);
+      setTerminalOutput((prev) => [...prev, `[network error] ${e?.message ?? e}`, '']);
     }
   };
 
-  // Source control
-  const commitChanges = (message: string) => {
-    setTerminalOutput((prev) => [
-      ...prev,
-      `$ git commit -m "${message}"`,
-      `[main] ${message} (${changes.length} file(s))`,
-    ]);
-    setChanges([]);
+  // Source control — real git
+  const commitChanges = async (message: string) => {
+    setTerminalOutput((p) => [...p, `$ git commit -m "${message}"`]);
+    try {
+      const r = await fetch('/api/git', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'commit', message }),
+      });
+      const d = await r.json();
+      if (d.log) setTerminalOutput((p) => [...p, ...d.log, '']);
+    } catch (e: any) {
+      setTerminalOutput((p) => [...p, `[git] ${e?.message ?? e}`]);
+    }
+    await refreshGit();
     setScmVisible(false);
   };
 
-  // Developer keyboard key insertion
-  const applyDevKey = (
-    key:
-      | 'tab' | '{' | '}' | '[' | ']' | '(' | ')' | ';' | ':' | ',' | '.'
-      | '/' | '\\' | "'" | '"' | '=' | '+' | '-' | '*' | '<' | '>' | '_'
-      | 'left' | 'right' | 'up' | 'down'
-      | 'save' | 'palette' | 'find' | 'terminal' | 'undo' | 'redo'
-  ) => {
-    if (key === 'save') return markActiveSaved();
+  const gitAction = async (action: 'push' | 'pull') => {
+    try {
+      const r = await fetch('/api/git', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const d = await r.json();
+      if (d.log) setTerminalOutput((p) => [...p, ...d.log, '']);
+    } catch (e: any) {
+      setTerminalOutput((p) => [...p, `[git] ${e?.message ?? e}`]);
+    }
+    await refreshGit();
+  };
+
+  // Developer keyboard
+  const applyDevKey = (key: any) => {
+    if (key === 'save') return saveActive();
     if (key === 'palette') return setPaletteVisible(true);
     if (key === 'find') return setFindReplaceVisible(true);
     if (key === 'terminal') return setTerminalVisible((v) => !v);
@@ -424,7 +549,6 @@ export default function HomeScreen() {
       return setCurrentLine((l) => Math.min(lines, l + 1));
     }
     if (key === 'left' || key === 'right' || key === 'undo' || key === 'redo') return;
-    // Insert symbol into active tab at end of current line
     if (!activeTab) return;
     const insert = key === 'tab' ? '  ' : key;
     const lines = activeTab.content.split('\n');
@@ -435,11 +559,6 @@ export default function HomeScreen() {
       prev.map((t) => (t.id === activeTab.id ? { ...t, content: next, unsaved: true } : t))
     );
   };
-
-  // TopNav handlers
-  const onTopSearch = () => setFindReplaceVisible(true);
-  const onTopScm = () => setScmVisible(true);
-  const onTopExtensions = () => setLauncherVisible(true);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -458,11 +577,11 @@ export default function HomeScreen() {
           ) : null}
           <View style={styles.editorColumn}>
             <TopNavBar
-              fileName={activeTab?.name ?? 'Untitled'}
+              fileName={activeTab?.name ?? 'No file open'}
               filePath={activeTab?.path ?? ''}
-              onSearchPress={onTopSearch}
-              onSourceControlPress={onTopScm}
-              onExtensionsPress={onTopExtensions}
+              onSearchPress={() => setFindReplaceVisible(true)}
+              onSourceControlPress={() => { refreshGit(); setScmVisible(true); }}
+              onExtensionsPress={() => setLauncherVisible(true)}
             />
             <TabBar
               tabs={tabs}
@@ -506,7 +625,7 @@ export default function HomeScreen() {
           language={activeTab?.language ?? 'ts'}
           line={currentLine}
           column={1}
-          gitBranch="main"
+          gitBranch={gitBranch}
           indentation="Spaces: 2"
           encoding="UTF-8"
           hasUnsaved={hasUnsaved}
@@ -516,7 +635,6 @@ export default function HomeScreen() {
 
         <FAB onPress={() => setTerminalVisible((v) => !v)} />
 
-        {/* Drawer */}
         <FileExplorerDrawer
           visible={explorerVisible && !isWide}
           files={files}
@@ -527,7 +645,6 @@ export default function HomeScreen() {
           slideAnim={drawerAnim}
         />
 
-        {/* Overlays */}
         <CommandPalette
           visible={paletteVisible}
           onClose={() => setPaletteVisible(false)}
@@ -561,8 +678,8 @@ export default function HomeScreen() {
           changes={changes}
           onClose={() => setScmVisible(false)}
           onCommit={commitChanges}
-          onPush={() => setTerminalOutput((p) => [...p, '$ git push', 'Everything up-to-date'])}
-          onPull={() => setTerminalOutput((p) => [...p, '$ git pull', 'Already up to date.'])}
+          onPush={() => gitAction('push')}
+          onPull={() => gitAction('pull')}
         />
 
         <SettingsPanel
@@ -620,37 +737,10 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  root: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  body: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  editorColumn: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  canvasWrap: {
-    flex: 1,
-  },
-  emptyState: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  terminalBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-  },
-  terminalSheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 22,
-  },
+  safe: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: colors.bg },
+  body: { flex: 1, flexDirection: 'row' },
+  editorColumn: { flex: 1, backgroundColor: colors.bg },
+  canvasWrap: { flex: 1 },
+  emptyState: { flex: 1, backgroundColor: colors.bg },
 });

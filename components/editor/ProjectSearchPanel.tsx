@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -7,6 +7,7 @@ import {
   Pressable,
   FlatList,
   StyleSheet,
+  ActivityIndicator,
 } from 'react-native';
 
 import { FileTab } from '@/types/editor';
@@ -25,38 +26,47 @@ interface ProjectSearchPanelProps {
   visible: boolean;
   tabs: FileTab[];
   onClose: () => void;
-  onOpenResult: (fileId: string, line: number) => void;
+  onOpenResult: (filePath: string, line: number) => void;
 }
 
 export function ProjectSearchPanel({
   visible,
-  tabs,
   onClose,
   onOpenResult,
 }: ProjectSearchPanelProps) {
   const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-
-    const found: SearchResultItem[] = [];
-    tabs.forEach((tab) => {
-      tab.content.split('\n').forEach((lineText, index) => {
-        if (lineText.toLowerCase().includes(q)) {
-          found.push({
-            id: `${tab.id}-${index}`,
-            fileId: tab.id,
-            fileName: tab.name,
-            filePath: tab.path,
-            line: index + 1,
-            preview: lineText.trim() || '(blank line)',
-          });
-        }
-      });
-    });
-    return found.slice(0, 150);
-  }, [query, tabs]);
+  useEffect(() => {
+    if (debounce.current) clearTimeout(debounce.current);
+    const q = query.trim();
+    if (!q) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    debounce.current = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q, limit: 200 }),
+        });
+        const data = await res.json();
+        setResults(data.results ?? []);
+      } catch {
+        setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 250);
+    return () => {
+      if (debounce.current) clearTimeout(debounce.current);
+    };
+  }, [query]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -81,7 +91,7 @@ export function ProjectSearchPanel({
               <Pressable
                 style={styles.item}
                 onPress={() => {
-                  onOpenResult(item.fileId, item.line);
+                  onOpenResult(item.filePath, item.line);
                   onClose();
                 }}
               >
@@ -97,7 +107,11 @@ export function ProjectSearchPanel({
             )}
             ListEmptyComponent={
               <Text style={styles.empty}>
-                {query.trim() ? 'No matches in open files.' : 'Type to search your workspace.'}
+                {loading
+                  ? 'Searching workspace...'
+                  : query.trim()
+                  ? 'No matches found.'
+                  : 'Type to search across the entire workspace.'}
               </Text>
             }
           />
