@@ -16,6 +16,7 @@ import {
   AiContextControls,
 } from '@/types/ai';
 
+import { AppSettings, DEFAULT_SETTINGS, loadSettings } from '@/utils/settingsStore';
 import { ActivityBar, ActivityId } from '@/components/editor/ActivityBar';
 import { SideBarShell } from '@/components/editor/SideBarShell';
 import { ExplorerTree } from '@/components/editor/ExplorerTree';
@@ -116,6 +117,12 @@ export default function HomeScreen() {
   const [changes, setChanges] = useState<GitChange[]>([]);
   const [gitBranch, setGitBranch] = useState('main');
   const [remoteHost, setRemoteHost] = useState<string | null>(null);
+
+  // App settings (AI provider, MCP, skills)
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  useEffect(() => {
+    setSettings(loadSettings());
+  }, []);
 
   // UI state
   const [fontSize] = useState(isWide ? 13 : 12);
@@ -448,14 +455,29 @@ export default function HomeScreen() {
     }));
 
     try {
+      const enabledSkills = settings.skills.filter((s) => s.enabled);
+      const enabledMcp = settings.mcpServers.filter((s) => s.enabled);
+      const skillsBlock = enabledSkills.length
+        ? `\n\nAvailable skills:\n${enabledSkills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`
+        : '';
+      const mcpBlock = enabledMcp.length
+        ? `\n\nConnected MCP servers:\n${enabledMcp.map((s) => `- ${s.name} (${s.url || s.command})`).join('\n')}`
+        : '';
+
       const res = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: text,
           history,
-          contextText,
+          contextText: contextText + skillsBlock + mcpBlock,
           privacyMode: ctx.privacyMode,
+          provider: {
+            baseUrl: settings.ai.baseUrl,
+            apiKey: settings.ai.apiKey,
+            model: settings.ai.model,
+            systemPrompt: settings.ai.systemPrompt,
+          },
         }),
       });
       const data = await res.json();
@@ -693,6 +715,8 @@ export default function HomeScreen() {
           onToggleMinimap={() => setShowMinimap((v) => !v)}
           onToggleAutosave={() => setAutosaveEnabled((v) => !v)}
           onToggleDeveloperKeyboard={() => setDeveloperKeyboardEnabled((v) => !v)}
+          settings={settings}
+          onSettingsChange={setSettings}
         />
 
         <RemoteWorkspacePanel

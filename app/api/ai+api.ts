@@ -1,26 +1,28 @@
-const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const DEFAULT_BASE = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const DEFAULT_MODEL = 'meta/llama-3.1-70b-instruct';
+const DEFAULT_SYSTEM =
+  'You are an expert pair-programmer integrated into a mobile VS Code clone. ' +
+  'Be concise, return code in fenced blocks when relevant.';
 
 interface ChatMsg {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-export async function POST(request: Request): Promise<Response> {
-  const apiKey = process.env.NVIDIA_API_KEY;
-  if (!apiKey) {
-    return Response.json(
-      { error: 'NVIDIA_API_KEY is not configured on the server.' },
-      { status: 500 },
-    );
-  }
+interface ProviderOverride {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  systemPrompt?: string;
+}
 
+export async function POST(request: Request): Promise<Response> {
   let body: {
     prompt?: string;
     history?: ChatMsg[];
     contextText?: string;
     privacyMode?: boolean;
-    model?: string;
+    provider?: ProviderOverride;
   };
   try {
     body = await request.json();
@@ -33,13 +35,23 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'prompt required' }, { status: 400 });
   }
 
-  const messages: ChatMsg[] = [];
-  messages.push({
-    role: 'system',
-    content:
-      'You are an expert pair-programmer integrated into a mobile VS Code clone. ' +
-      'Be concise, return code in fenced blocks when relevant.',
-  });
+  const provider = body.provider ?? {};
+  const baseUrl = (provider.baseUrl || DEFAULT_BASE).trim();
+  const model = (provider.model || DEFAULT_MODEL).trim();
+  const systemPrompt = (provider.systemPrompt || DEFAULT_SYSTEM).trim();
+  const apiKey = (provider.apiKey || process.env.NVIDIA_API_KEY || '').trim();
+
+  if (!apiKey) {
+    return Response.json(
+      {
+        error:
+          'No API key available. Provide one in Settings → AI Provider, or set NVIDIA_API_KEY on the server.',
+      },
+      { status: 500 },
+    );
+  }
+
+  const messages: ChatMsg[] = [{ role: 'system', content: systemPrompt }];
   if (body.contextText && !body.privacyMode) {
     messages.push({
       role: 'system',
@@ -56,7 +68,7 @@ export async function POST(request: Request): Promise<Response> {
   messages.push({ role: 'user', content: prompt });
 
   try {
-    const res = await fetch(NVIDIA_BASE, {
+    const res = await fetch(baseUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -64,7 +76,7 @@ export async function POST(request: Request): Promise<Response> {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: body.model || DEFAULT_MODEL,
+        model,
         messages,
         temperature: 0.4,
         top_p: 0.9,
@@ -75,14 +87,14 @@ export async function POST(request: Request): Promise<Response> {
     const text = await res.text();
     if (!res.ok) {
       return Response.json(
-        { error: `NVIDIA API ${res.status}: ${text.slice(0, 500)}` },
+        { error: `Provider ${res.status}: ${text.slice(0, 500)}` },
         { status: 502 },
       );
     }
     const data = JSON.parse(text);
     const reply: string =
       data?.choices?.[0]?.message?.content ?? '(no response from model)';
-    return Response.json({ reply, model: data?.model ?? DEFAULT_MODEL });
+    return Response.json({ reply, model: data?.model ?? model });
   } catch (e: any) {
     return Response.json(
       { error: `network error: ${e?.message ?? String(e)}` },
